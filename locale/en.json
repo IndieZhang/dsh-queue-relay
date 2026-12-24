@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Queue Relay",
+    "description": "Line up prompts across your DSH sessions and relay them automatically when each session goes idle. Open Queue Relay from the sidebar, write each session's next instruction in its row or peek card, and enqueue it; prompts are sent through the official session controller with a configurable cooldown. Strict serial is the default (one session at a time), which keeps concurrent inference and KV-cache pressure low on low-VRAM and low-RAM machines and works for a single or dual DGX Spark (GB10) deployment (raise the per-instance concurrency only when another endpoint or node can serve it). Closing the panel stops the relay: no timers, host reads or delivery happen while it is closed, so keep the panel open to run the queue. Queue contents and drafts are stored under <DSH_HOME>/data/queue-relay; logs store counts and timings, not prompt text.",
+    "detail": "docs/DETAIL.md"
+  }
+}

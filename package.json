@@ -1,0 +1,67 @@
+{
+  "name": "dsh-queue-relay",
+  "version": "1.0.0",
+  "description": "Queue Relay for DeepSeek Harness: line up prompts across sessions and relay them when each session goes idle. Strictly serial by default — one session at a time for low-VRAM, low-RAM machines and single or dual DGX Spark (GB10) setups.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "assets",
+    "icon.svg",
+    "screenshots.json",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "queue",
+    "session-queue",
+    "relay",
+    "dgx-spark",
+    "gb10",
+    "low-vram",
+    "serial"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IndieZhang/dsh-queue-relay.git"
+  },
+  "homepage": "https://github.com/IndieZhang/dsh-queue-relay#readme",
+  "bugs": {
+    "url": "https://github.com/IndieZhang/dsh-queue-relay/issues"
+  },
+  "author": "IndieZhang",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/schemastery": "^3.18.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": []
+    }
+  }
+}

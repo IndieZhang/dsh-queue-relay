@@ -1,0 +1,10 @@
+# dsh-queue-relay — bundle patch
+#
+# 把自己插进装载树，让宿主 apply() 我们自己的 index.js。
+# 不改宿主任何内部实现，没有 !!js 表达式。
+#
+# 卸载：插件管理页删本 bundle。数据在 <DSH_HOME>/data/queue-relay/（队列与日志），需要时手动删。
+
+- insert:
+    - id: dsh-queue-relay
+      name: dsh-queue-relay
