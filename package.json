@@ -1,7 +1,7 @@
 {
   "name": "dsh-queue-relay",
-  "version": "1.0.0",
-  "description": "Queue Relay for DeepSeek Harness: line up prompts across sessions and relay them when each session goes idle. Strictly serial by default — one session at a time for low-VRAM, low-RAM machines and single or dual DGX Spark (GB10) setups.",
+  "version": "1.0.1",
+  "description": "For users with limited VRAM and RAM. When local models can only run 1-4 tasks concurrently, Queue Relay lets DSH work through conversations in order and achieve automated session-queue execution.",
   "license": "MIT",
   "type": "module",
   "engines": {
