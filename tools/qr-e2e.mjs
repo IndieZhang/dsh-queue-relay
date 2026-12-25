@@ -113,7 +113,7 @@ const browserFn = `(async () => {
     const t0 = Date.now();
     let prev = "";
     for (;;) {
-      const q = await get("/api/queue-relay/queue");
+      const q = await post("/api/queue-relay/queue", guard());
       const items = (q.data && q.data.items) || [];
       const running = (q.data && q.data.running) || [];
       const mine = items.filter((it) => ids.includes(it.id));

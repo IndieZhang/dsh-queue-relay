@@ -124,7 +124,8 @@ anywhere except into the target DSH session.
 - **Closed panel = stopped.** No timers, no host reads and no delivery while the panel is closed;
   a 25 s heartbeat watchdog also stops the engine if a panel tab disappears without closing cleanly.
 - **Panel-scoped writes.** State-changing and content-reading routes require the per-panel token
-  issued when the panel opens; a token cannot be fabricated.
+  issued when the panel opens; a fabricated token is rejected. The token scopes requests to a live
+  panel; it is not an authorization boundary (DSH login / same-origin access remains the boundary).
 - **No model calls by the plugin itself.** Delivery uses the official session controller; the
   plugin never invokes a model directly.
 - **Not a substitute for DSH's in-session message queue.** It schedules instructions *across*

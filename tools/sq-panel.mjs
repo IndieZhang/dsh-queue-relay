@@ -5,7 +5,8 @@
 //   · 所有会改状态的路由（enqueue/update/remove/auto/concurrency/ignore/send/draft/peek/model/new）
 //     必须带 panelId + token，缺或错一律 403 —— 没有开着的面板就不许改队列。
 //   · /keepalive 带 panelId + token；被看门狗（25s）判掉后能自己记回来（revive）。
-//   · /queue、/models、/ping 不要令牌（只读 / 自证）。
+//   · /queue、/models、/ping 在面板激活时也要令牌；无凭证的 /queue 只回脱敏状态，
+//     关闭状态下 /models 仍是 409（先判激活，不碰宿主模型服务）。
 //
 // 测试脚本一律开「自己的测试面板」（跟页面上那个真面板各算一格），这样不依赖 UI 有没有点开，
 // 也把「激活 → 用 → 关掉停摆」这条真实路径跑一遍。
@@ -88,6 +89,12 @@ export const CLOSE_WITH = (panelId, token) =>
   `let j=null;try{j=await r.json()}catch{}` +
   `return JSON.stringify({status:r.status,active:j&&j.active,panels:j&&j.panels})})()`
 
-/** 只读快照（不要令牌）。 */
+/** 快照：有测试面板令牌就带令牌拿完整数据，没有就退回无凭证脱敏快照。 */
 export const SNAP = (pick = 'j') =>
+  `(async()=>{const t=window.__SQTOOL||{};const body=(t.panelId&&t.token)?{panelId:t.panelId,token:t.token}:null;` +
+  `const r=await fetch('/api/queue-relay/queue',body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});` +
+  `const j=await r.json();return JSON.stringify(${pick})})()`
+
+/** 故意不带令牌的只读快照：用来验证激活状态下只回脱敏状态。 */
+export const SNAP_ANON = (pick = 'j') =>
   `fetch('/api/queue-relay/queue').then(r=>r.json()).then(j=>JSON.stringify(${pick}))`

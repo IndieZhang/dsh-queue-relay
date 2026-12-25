@@ -11,7 +11,7 @@ const PKG_ROOT = await fs.access(path.resolve(import.meta.dirname, '..', 'queue'
 const PLUGIN = path.join(PKG_ROOT, 'index.js')
 const TRASH = process.env.SQ_TRASH_DIR || 'D:/AI-Data/DSH-Data/home/session-trash'
 const { testables } = await import(pathToFileURL(PLUGIN).href)
-const { trashIdsOf, splitRows, modelSelOf, fmtModel, deadItemIds, runningIdsOf, planDispatch, clampConcurrency, movePair, MOVABLE_STATES, EDITABLE_STATES, trimFinished, ALIVE_STATES, mergeRunning, num, pidAlive } = testables
+const { trashIdsOf, splitRows, modelSelOf, fmtModel, deadItemIds, runningIdsOf, planDispatch, clampConcurrency, movePair, MOVABLE_STATES, EDITABLE_STATES, trimFinished, ALIVE_STATES, mergeRunning, num, pidAlive, validTimeZone, timeZoneOf, isMissingSessionError, isAbortError } = testables
 
 let fails = 0
 const ok = (label, cond, extra = '') => {
@@ -84,6 +84,12 @@ ok('全没有时不炸', fmtModel(modelSelOf({ projections: { values: {} } })) =
 const dead = deadItemIds([{ id: 'q1', sessionId: trashedId }, { id: 'q2', sessionId: normalId }, { id: 'q3', sessionId: archivedId }], new Set([archivedId, ...ids]))
 ok('目标没了的条目被挑出来，正常那条不动', JSON.stringify(dead) === JSON.stringify(['q1', 'q3']), JSON.stringify(dead))
 ok('exclude 拿不到时不炸也不误伤', deadItemIds([{ id: 'q1', sessionId: normalId }], null).length === 0 && deadItemIds(null, new Set()).length === 0)
+const deadByLive = deadItemIds(
+  [{ id: 'q1', sessionId: 'gone-session' }, { id: 'q2', sessionId: normalId }],
+  new Set(),
+  new Set([normalId]),
+)
+ok('宿主 list 里找不到的目标也算 dead（有 liveIds 时）', JSON.stringify(deadByLive) === JSON.stringify(['q1']), JSON.stringify(deadByLive))
 
 // 5) 并发：钳位、正在执行的会话、以及「这一轮该投哪几条」
 ok('并发钳到 1..4（脏值回落 1）',
@@ -195,6 +201,21 @@ ok('配置取数钳位：非数字回默认、超界夹边界、0 保留（冷�
   num('abc', 1, 10, 5) === 5 && num(999, 1, 10, 5) === 10 && num(-5, 1, 10, 5) === 1 && num(0, 0, 60_000, 60_000) === 0)
 ok('进程探活：自己活着、不存在的 pid 死了',
   pidAlive(process.pid) === true && pidAlive(2_147_483_647) === false && pidAlive(0) === false)
+ok('时区校验：合法 IANA 时区通过，非法/空值回 null',
+  validTimeZone('UTC') === 'UTC' && validTimeZone('Asia/Shanghai') === 'Asia/Shanghai'
+  && validTimeZone('Not/AZone') === null && validTimeZone('') === null && validTimeZone(null) === null)
+ok('条目时区优先用客户端的合法值，否则退回宿主时区（不再写死上海）',
+  timeZoneOf({ clientTimeZone: 'Asia/Tokyo' }) === 'Asia/Tokyo'
+  && timeZoneOf({ clientTimeZone: 'Not/AZone' }) === timeZoneOf({})
+  && timeZoneOf({}) === timeZoneOf({}))
+ok('缺会话错误识别：not found / 不存在算，普通网络错不算',
+  isMissingSessionError(new Error('session not found')) === true
+  && isMissingSessionError(new Error('会话不存在')) === true
+  && isMissingSessionError(new Error('network down')) === false
+  && isMissingSessionError(null) === false)
+ok('abort 错误识别：AbortError / ABORT_ERR 算，普通错不算',
+  isAbortError({ name: 'AbortError' }) === true && isAbortError({ code: 'ABORT_ERR' }) === true
+  && isAbortError(new Error('boom')) === false && isAbortError(null) === false)
 
 // ── 客户端 i18n 自检：EN 词典可解析、无重复 key、tr('...') 字面量全覆盖、占位符一致
 {

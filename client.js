@@ -232,6 +232,9 @@ window.__ModuleLoader__.load({
       return rawH(type, props, ...children)
     }
 
+    const CLIENT_TIME_ZONE = (() => {
+      try { return Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { return '' }
+    })()
     const KEEPALIVE_MS = 10_000 // 宿主 25s 收不到就把这一格面板判掉（判掉后下一次心跳会自己回来）
     const REFRESH_MS = 3_000
     // 自适应轮询（修 T3.2）：队列里没事在动就 9s 拉一次快照，有事才回到 3s。
@@ -265,6 +268,13 @@ window.__ModuleLoader__.load({
         return { ok: false, status: 0, error: tr('请求没到宿主：{msg}', { msg }), data: null }
       }
     }
+
+    // /ping 在面板激活时要求令牌；面板开过就把 window.__sqPanel 里的身份带上（没有就留空，宿主会按未激活/403 处理）。
+    const panelPingBody = (body) => {
+      const p = (typeof window !== 'undefined' && window.__sqPanel) || null
+      return { ...(body ?? {}), ...(p && p.panelId && p.token ? { panelId: p.panelId, token: p.token } : {}) }
+    }
+    const ping = (body) => api('/api/queue-relay/ping', panelPingBody(body))
 
     const btn = (text, onClick, tone, disabled, tip) =>
       h('button', {
@@ -328,7 +338,7 @@ window.__ModuleLoader__.load({
         return { err: String(error?.message ?? error) }
       }
       componentDidCatch(error, info) {
-        void api('/api/queue-relay/ping', {
+        void ping({
           note: `render-crash: ${error?.message ?? error} :: stack: ${String(error?.stack ?? '').replace(/\n/g, ' | ').slice(0, 900)} :: tree: ${String(info?.componentStack ?? '').slice(0, 400)}`,
         })
       }
@@ -368,6 +378,20 @@ window.__ModuleLoader__.load({
       )
       const panelToken = React.useRef('')
       const withPanel = (body) => ({ ...(body ?? {}), panelId, token: panelToken.current })
+      // 草稿写入代数：请求回来时只认自己这一代，旧请求的成功/失败都不能覆盖或复活更新的输入。
+      const draftSeq = React.useRef(new Map()).current
+      const nextDraftGen = (sessionId) => {
+        const n = (draftSeq.get(sessionId) || 0) + 1
+        draftSeq.set(sessionId, n)
+        return n
+      }
+      // 发给宿主的写盘序号：按发送时刻单调递增，旧请求晚到也不能把新草稿盖回去。
+      const draftWire = React.useRef(0)
+      const nextDraftWireSeq = () => {
+        const n = Math.max(Date.now() * 1000, (draftWire.current || 0) + 1)
+        draftWire.current = n
+        return n
+      }
       // —— 快照序号（修 B1）——
       // 3 秒一次的轮询是在写操作之前发出的，回来得晚就会把刚点下的并发/开关顶回旧值。
       // 宿主每次落盘 rev+1 并回给面板；比本地旧的快照直接丢，写操作在途时也只补别的字段。
@@ -392,7 +416,7 @@ window.__ModuleLoader__.load({
       const loadModels = React.useCallback(async () => {
         if (modelsFetched.current) return
         modelsFetched.current = true
-        const r = await api('/api/queue-relay/models')
+        const r = await api('/api/queue-relay/models', withPanel())
         const v = r.data
         if (r.ok && Array.isArray(v?.groups) && v.groups.length) setModels(v)
         else modelsFetched.current = false // 失败就下次刷新再试，不反复敲宿主
@@ -403,7 +427,7 @@ window.__ModuleLoader__.load({
        * 读失败时保留上一次成功拿到的列表，只在顶上写「刷新失败」，不能刷成空列表让用户以为会话没了。
        */
       const refresh = React.useCallback(async () => {
-        const r = await api('/api/queue-relay/queue')
+        const r = await api('/api/queue-relay/queue', withPanel())
         if (!r.ok) {
           setListError(tr('刷新失败：{err}', { err: r.error }))
           return
@@ -482,11 +506,13 @@ window.__ModuleLoader__.load({
         const flushDrafts = () => {
           for (const t of Object.values(timers.current)) clearTimeout(t)
           timers.current = {}
-          for (const [sid, text] of Object.entries(dirty.current)) {
+          const entries = Object.entries(dirty.current)
+          for (const [sid, text] of entries) {
+            nextDraftGen(sid) // 已发出的旧请求回调全部作废，避免卸载后又把旧文本复活
             void fetch('/api/queue-relay/draft', {
               method: 'POST', credentials: 'same-origin', keepalive: true,
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ sessionId: sid, text, panelId, token: panelToken.current }),
+              body: JSON.stringify({ sessionId: sid, text, panelId, token: panelToken.current, draftSeq: nextDraftWireSeq() }),
             })
           }
           dirty.current = {}
@@ -587,13 +613,19 @@ window.__ModuleLoader__.load({
 
       const saveDraft = (sessionId, text) => {
         dirty.current[sessionId] = text
+        const gen = nextDraftGen(sessionId)
         clearTimeout(timers.current[sessionId])
         timers.current[sessionId] = setTimeout(() => {
           delete timers.current[sessionId]
-          void api('/api/queue-relay/draft', withPanel({ sessionId, text })).then((r) => {
+          void api('/api/queue-relay/draft', withPanel({ sessionId, text, draftSeq: nextDraftWireSeq() })).then((r) => {
+            // 已有更新输入/保存操作接手时，旧请求的成功/失败都直接作废（修草稿竞态：不能删掉新输入）。
+            if (draftSeq.get(sessionId) !== gen) return
             // 存住了才算「干净」；没存住要说出来，而且把这条重新记脏，下一次防抖 / 关页还会再试，
             // 用户写的字不能因为一次请求失败就悄悄丢掉（修 A2/B4）。
-            if (r.ok && !r.data?.saveError) { delete dirty.current[sessionId]; return }
+            if (r.ok && !r.data?.saveError) {
+              if (dirty.current[sessionId] === text) delete dirty.current[sessionId]
+              return
+            }
             if (!r.ok) say(tr('草稿没存住：{err}', { err: r.error }), 'warn')
             else if (r.data?.saveError) say(tr('草稿已存但落盘失败（重启会丢）：{err}', { err: r.data.saveError }), 'warn')
             if (dirty.current[sessionId] === undefined) dirty.current[sessionId] = text
@@ -655,13 +687,19 @@ window.__ModuleLoader__.load({
         clearTimeout(timers.current[sessionId])
         delete timers.current[sessionId]
         delete dirty.current[sessionId]
+        return nextDraftGen(sessionId) // 作废这一格在途的旧保存回调
       }
 
       const saveNow = (sessionId) => {
         const text = String(draft[sessionId] ?? '')
-        flushDraft(sessionId)
-        void api('/api/queue-relay/draft', withPanel({ sessionId, text })).then((r) => {
-          // 没存住就不关浮层：字还看得见，用户可以直接改（修 A2）
+        const gen = flushDraft(sessionId)
+        void api('/api/queue-relay/draft', withPanel({ sessionId, text, draftSeq: nextDraftWireSeq() })).then((r) => {
+          // 用户在保存期间又改了字：旧请求结果不能关浮层，也不能覆盖新草稿。
+          if (draftSeq.get(sessionId) !== gen) return
+          if (!r.ok || r.data?.saveError) {
+            // 没存住就不关浮层，并把这条重新记脏，关页时还会再冲一次。
+            if (dirty.current[sessionId] === undefined) dirty.current[sessionId] = text
+          }
           if (!r.ok) return say(tr('草稿没存住：{err}', { err: r.error }), 'warn')
           if (r.data?.saveError) return say(tr('已存但落盘失败（重启会丢）：{err}', { err: r.data.saveError }), 'warn')
           say(text.trim() ? tr('草稿已存') : tr('草稿已清空'))
@@ -674,12 +712,11 @@ window.__ModuleLoader__.load({
         if (!text) return say(tr('这条是空的，先写内容'), 'warn')
         if (text.length > maxText) return say(tr('超出上限 {max} 字（现在 {n} 字）：拆成两条排入', { max: maxText, n: text.length }), 'warn')
         say(tr('正在排入…'))
-        const r = await api('/api/queue-relay/enqueue', withPanel({ sessionId, text }))
+        const r = await api('/api/queue-relay/enqueue', withPanel({ sessionId, text, clientTimeZone: CLIENT_TIME_ZONE, draftSeq: nextDraftWireSeq() }))
         if (!r.ok) {
           // 宿主没收下：输入框里的字一个字都不清、浮层不关（修 A2/B6「失败也照样清空」）。
-          // 定时器要停掉，但脏值留着——面板关掉时还是会把它冲给宿主。
-          clearTimeout(timers.current[sessionId])
-          delete timers.current[sessionId]
+          // 定时器要停掉，但脏值留着——面板关掉时还是会把它冲给宿主；同时作废在途的旧草稿保存。
+          flushDraft(sessionId)
           dirty.current[sessionId] = text
           return say(tr('排入失败：{err}', { err: r.error ?? r.data?.error ?? tr('宿主没有说明') }), 'warn')
         }
@@ -875,7 +912,7 @@ window.__ModuleLoader__.load({
       const queue = h('div', { 'data-queue-region': '1', style: { marginBottom: 10, flex: '0 0 auto', maxHeight: '38%', overflowY: 'auto' } },
         // 锁冲突横幅（修 T3.4）：同一份数据被另一个 DSH 实例占着时，这里只读，写一律被宿主挡下；
         // 要恢复可写就点「接管」——只有面板上点得动，外部脚本替用户做不了这个决定。
-        lock?.conflict ? h('div', {
+        (lock?.conflict || lock?.error) ? h('div', {
           style: {
             display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, padding: '5px 8px', borderRadius: 6,
             background: 'rgba(255,130,0,.14)', border: `1px solid color-mix(in srgb, ${WARN} 45%, transparent)`,
@@ -883,8 +920,8 @@ window.__ModuleLoader__.load({
         },
           h('span', { style: { flex: '1 1 auto', minWidth: 0, fontSize: 12, color: WARN } },
             txt(lock.note) || tr('另一个 DSH 实例占着同一份队列数据：这里只能看，不能改')),
-          btn(tr('接管'), () => void takeover(), 'warn', false,
-            tr('确认只有这一个实例在用（那边其实已经关掉了，或那个进程号是别的程序）→ 把锁抢过来，这边恢复可写'))) : null,
+          lock?.conflict ? btn(tr('接管'), () => void takeover(), 'warn', false,
+            tr('确认只有这一个实例在用（那边其实已经关掉了，或那个进程号是别的程序）→ 把锁抢过来，这边恢复可写')) : null) : null,
         h('div', { style: { fontSize: 13, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 } },
           h('span', {
             style: { flex: '1 1 auto', minWidth: 0 },
@@ -1203,7 +1240,7 @@ window.__ModuleLoader__.load({
       // 页面级错误探针：只活 8 秒、最多 3 条，不参与任何调度。
       let pings = 0
       const report = (note) => {
-        if (pings++ < 3) void api('/api/queue-relay/ping', { note })
+        if (pings++ < 3) void ping({ note })
       }
       const onErr = (ev) => report(`window-error: ${ev?.message} @ ${ev?.filename}:${ev?.lineno}:${ev?.colno}`)
       const onRej = (ev) => report(`unhandled: ${ev?.reason?.message ?? ev?.reason}`)
@@ -1232,10 +1269,10 @@ window.__ModuleLoader__.load({
           label: () => tr('会话队列'),
         }, Icon)), 'sq: sidebar entry')
         // 自证：页面一装载就在宿主日志留一行，不用开 DevTools 也能判断客户端跑没跑
-        void api('/api/queue-relay/ping', { note: 'registered' })
+        void ping({ note: 'registered' })
       } catch (error) {
         console.warn('[sq] 面板注册失败:', error?.message ?? error)
-        void api('/api/queue-relay/ping', { note: `register-failed: ${error?.message ?? error}` })
+        void ping({ note: `register-failed: ${error?.message ?? error}` })
       }
     }
 

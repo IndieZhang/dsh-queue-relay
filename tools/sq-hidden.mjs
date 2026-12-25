@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { BOOT, CLOSE, P, SNAP } from './sq-panel.mjs'
+import { BOOT, CLOSE, P, PS, SNAP } from './sq-panel.mjs'
 
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 const PORT = 14887
@@ -91,6 +91,8 @@ console.log('  面板真开了吗:', await ev(`(()=>JSON.stringify({statusEl:!!d
 await sleep(2500)
 console.log('开测试面板:', await ev(BOOT('sqhidden')))
 await sleep(3000)
+// 后面要往真实会话里排测试条目撑高度；先关自动接力，保证不会真的把消息发出去。
+await ev(PS('/api/queue-relay/auto', { on: false }))
 
 // 造现场：把前 4 个会话标成手动隐藏（只写插件自己的 store，不动宿主数据）
 const sids = R(await ev(SNAP('(j.sessions??[]).slice(0,4).map(s=>s.sessionId)'))) ?? []
@@ -219,9 +221,13 @@ for (const o of opens) {
 for (const [w, h] of [[1500, 900], [1500, 420]]) {
   await setViewport(w, h)
   const ids = []
-  for (let i = 0; i < 14; i++) {
-    const r = R(await ev(P('/api/queue-relay/enqueue', { sessionId: 'sq-fit-sid', text: `SQTEST 撑队列 ${i + 1}` })))
-    if (r?.j?.item?.id) ids.push(r.j.item.id)
+  if (sids[0]) {
+    for (let i = 0; i < 14; i++) {
+      const r = R(await ev(P('/api/queue-relay/enqueue', { sessionId: sids[0], text: `SQTEST 撑队列 ${i + 1}` })))
+      if (r?.item?.id) ids.push(r.item.id)
+    }
+  } else {
+    console.log('没有真实会话可用于撑队列，跳过高度测量')
   }
   await sleep(1200)
   const q = R(await ev(`(()=>{const s=document.querySelector('[data-sq-status]');const root=s.closest('div[style*="position: relative"]');

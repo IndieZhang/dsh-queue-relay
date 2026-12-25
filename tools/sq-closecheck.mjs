@@ -44,7 +44,12 @@ const clickByText = (text) => ev(`(()=>{const els=[...document.querySelectorAll(
 await send('Page.navigate', { url })
 await sleep(4000)
 
-const snap = () => J(`fetch('/api/queue-relay/queue').then(r=>r.json()).then(j=>JSON.stringify({active:j.active,n:(j.sessions??[]).length,calls:j.stateCalls,ids:(j.sessions??[]).map(s=>s.sessionId)}))`)
+// 面板开着时带 window.__sqPanel 的令牌拿完整快照；令牌过期/面板已关时退回无凭证脱敏快照。
+const snap = () => J(`(async()=>{const p=window.__sqPanel||window.__SQTOOL||{};` +
+  `const body=(p.panelId&&p.token)?{panelId:p.panelId,token:p.token}:null;` +
+  `let r=await fetch('/api/queue-relay/queue',body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});` +
+  `if(r.status===403)r=await fetch('/api/queue-relay/queue');` +
+  `const j=await r.json();return JSON.stringify({active:j.active,n:(j.sessions??[]).length,calls:j.stateCalls,ids:(j.sessions??[]).map(s=>s.sessionId)})})()`)
 
 console.log('--- 刚进应用、还没点开面板 ---')
 const first = await snap()

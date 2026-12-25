@@ -6,7 +6,7 @@
 // 可选 SQ_LOG=<插件日志绝对路径>：跑完把引擎开关/换位日志打印出来当证据。
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import { BOOT, CLOSE, CLOSE_WITH, BEAT_WITH, P, PS, RAW, FAKE, SNAP } from './sq-panel.mjs'
+import { BOOT, CLOSE, CLOSE_WITH, BEAT_WITH, P, PS, RAW, FAKE, SNAP, SNAP_ANON } from './sq-panel.mjs'
 
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 const PORT = 14885
@@ -88,9 +88,11 @@ const wrongTok = R(await ev(FAKE('/api/queue-relay/remove', { id: 'nope' }, regP
 ok('panelId 登记了但令牌不符 → 403「面板令牌不符」',
   wrongTok.status === 403 && /令牌不符/.test(wrongTok.j?.error ?? ''), JSON.stringify(wrongTok))
 
-// ── 3. 只读路由不要令牌 ───────────────────────────────────────────────
-const freeRead = R(await ev(SNAP('{n:(j.sessions||[]).length,rev:j.rev}')))
-ok('只读快照无令牌照样给（读不花钱，不用护）', Number.isFinite(freeRead.n) && Number.isFinite(freeRead.rev), JSON.stringify(freeRead))
+// ── 3. 无令牌快照只回脱敏状态（不再直接给会话正文）────────────────────
+const freeRead = R(await ev(SNAP_ANON('{sanitized:j.sanitized,n:(j.sessions||[]).length,items:(j.items||[]).length,drafts:Object.keys(j.drafts||{}).length,hasData:!!j.data,rev:j.rev}')))
+ok('无令牌快照只给脱敏状态（active/rev 在，sessions/items/drafts/data 全为空）',
+  freeRead.sanitized === true && freeRead.n === 0 && freeRead.items === 0 && freeRead.drafts === 0 && !freeRead.hasData && Number.isFinite(freeRead.rev),
+  JSON.stringify(freeRead))
 
 const revAfterFails = R(await ev(SNAP('j.rev')))
 ok('被挡掉的写操作不递增 rev（403 不记账）', revAfterFails === snap0.rev, `${snap0.rev} → ${revAfterFails}`)
@@ -151,8 +153,10 @@ ok('peek 认令牌（不是 403），答案带上 textCapped（截断要看得�
   `status=${peek.status} answer=${JSON.stringify(peek.j?.answer ?? null).slice(0, 110)}`)
 
 // ── 8. 模型目录只在面板激活时可读 ─────────────────────────────────────
-const modelsOpen = R(await ev(`fetch('/api/queue-relay/models').then(r=>r.json().then(j=>JSON.stringify({status:r.status,n:(j.groups||j.models||[]).length})))`))
-ok('面板开着时 /models 可取（不是一句「未激活」）', modelsOpen.status === 200, JSON.stringify(modelsOpen))
+const modelsOpen = R(await ev(PS('/api/queue-relay/models')))
+ok('面板开着时带令牌 /models 可取（不是一句「未激活」）', modelsOpen.status === 200, JSON.stringify(modelsOpen).slice(0, 200))
+const modelsNoTok = R(await ev(RAW('/api/queue-relay/models', {})))
+ok('面板开着时 /models 无令牌 → 403（模型目录也要令牌）', modelsNoTok.status === 403, JSON.stringify(modelsNoTok).slice(0, 200))
 
 // ── 9. 「确认跑完」/「清理」（修 A3 / C5）───────────────────────────────
 const confirmNoTok = R(await ev(RAW('/api/queue-relay/confirm', { id: idA })))
@@ -196,7 +200,7 @@ ok('自己编一对 panelId+token 想混进来 → 403，引擎也不会被叫�
   selfAssert.status === 403 && selfAssert.j?.active !== true, JSON.stringify(selfAssert.j))
 const stillClosed = R(await ev(SNAP('{active:j.active,panels:j.panels}')))
 ok('被拒的假面板没有把面板计数加上去', stillClosed.active === false && stillClosed.panels === 0, JSON.stringify(stillClosed))
-const modelsClosed = R(await ev(`fetch('/api/queue-relay/models').then(r=>JSON.stringify({status:r.status}))`))
+const modelsClosed = R(await ev(PS('/api/queue-relay/models')))
 ok('面板关掉时 /models → 409（不去读宿主模型服务）', modelsClosed.status === 409, JSON.stringify(modelsClosed))
 
 // ── 11. 僵尸面板：被看门狗判掉 → 下一次心跳自己记回来（不用切走再切回）───
